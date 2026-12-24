@@ -73,7 +73,7 @@ operation timeouts do not release native buffers.
 ## Testing on 3FS
 
 Set `OPENDAL_HF3FS_ROOT` to an existing, writable test directory on a real 3FS
-mount. Optionally set `OPENDAL_HF3FS_LIBRARY_PATH`. From `core/`, run:
+mount. Optionally set `OPENDAL_HF3FS_LIBRARY_PATH`. From `rust/`, run:
 
 ```shell
 cargo test -p opendal-service-hf3fs --test real_service -- --ignored
