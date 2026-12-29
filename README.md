@@ -1,33 +1,35 @@
-# Apache OpenDAL™ DeepSeek 3FS Service
+# opendal-service-hf3fs
 
-`Hf3fs` accesses DeepSeek's 3FS (Fire-Flyer File System) by reading and writing
-through the 3FS USRBIO shared-memory interface while using the mounted
-filesystem for metadata operations. It requires Linux, a running 3FS FUSE
-client, and a compatible `libhf3fs_api_shared.so` implementing the public
+[![CI](https://github.com/opendal-contrib/opendal-service-hf3fs/actions/workflows/ci.yml/badge.svg)](https://github.com/opendal-contrib/opendal-service-hf3fs/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/opendal-contrib/opendal-service-hf3fs/blob/main/LICENSE)
+
+`opendal-service-hf3fs` provides access to DeepSeek's 3FS (Fire-Flyer File System)
+through the USRBIO shared-memory interface for applications built with
+[Apache OpenDAL™](https://opendal.apache.org/).
+
+> **Note:** This project is maintained by the Apache OpenDAL™ PMC as a community-supported out-of-tree service under `opendal-contrib`. It is developed and released independently outside the Apache Software Foundation (ASF) release process. Apache OpenDAL, OpenDAL, and Apache are trademarks of the Apache Software Foundation.
+
+`Hf3fs` accesses 3FS by reading and writing through the 3FS USRBIO
+shared-memory interface while using the mounted filesystem for metadata
+operations. It requires Linux, a running 3FS FUSE client, and a compatible
+`libhf3fs_api_shared.so` implementing the public
 [`hf3fs_usrbio.h` API](https://github.com/deepseek-ai/3FS/blob/main/src/lib/api/hf3fs_usrbio.h).
-The library is loaded at runtime; building OpenDAL does not require a 3FS SDK.
-
-Enable `services-hf3fs` in `opendal`, or use the split crates:
-
-```rust,no_run
-use opendal_core::{Operator, Result};
-use opendal_service_hf3fs::Hf3fs;
-
-fn operator() -> Result<Operator> {
-    Operator::new(Hf3fs::default()
-        .root("/mnt/3fs/data")
-        .library_path("/opt/3fs/lib/libhf3fs_api_shared.so"))
-}
-```
+The library is loaded at runtime; building the crate does not require a 3FS SDK.
 
 The root must be an existing absolute directory on 3FS. The service discovers
 its mount point. By default, the dynamic loader searches for
 `libhf3fs_api_shared.so`; `library_path` selects a specific installation.
 Use the client library distributed with your 3FS deployment.
 
-The service supports stat, range reads, streaming writes, create directory,
-list, delete, recursive delete, and rename. Listing supports recursion, an
-exclusive `start_after` cursor, and glob patterns.
+## Supported Operations
+
+- `stat`
+- `read` (full and ranged reads)
+- `write` (streaming and concurrent writes)
+- `create_dir`
+- `list` (recursive, exclusive `start_after`, and glob patterns)
+- `delete` (including recursive delete)
+- `rename`
 
 Writes create parent directories and replace existing files. Conditional
 writes with `if_not_exists` are unsupported.
@@ -35,6 +37,51 @@ Closing a writer waits for writes and synchronizes the file. Writes are not
 atomic, and failed or aborted writes can leave partial files. Append, native
 copy, presign, and rollback on abort are unsupported. Operations require a
 Tokio runtime. The operation context supplies the executor for concurrent writes.
+
+## Use with `opendal-core`
+
+Add `opendal-core`, `opendal-executor-tokio`, and `opendal-service-hf3fs`:
+
+```toml
+[dependencies]
+opendal-core = "0.60"
+opendal-executor-tokio = "0.60"
+opendal-service-hf3fs = { git = "https://github.com/opendal-contrib/opendal-service-hf3fs" }
+```
+
+Pass a configured `Hf3fs` builder to `Operator::new` and attach an executor:
+
+```rust,no_run
+use opendal_core::{Executor, OperationContext, Operator, Result};
+use opendal_executor_tokio::TokioExecutor;
+use opendal_service_hf3fs::Hf3fs;
+
+fn build_operator() -> Result<Operator> {
+    let builder = Hf3fs::default()
+        .root("/mnt/3fs/data")
+        .library_path("/opt/3fs/lib/libhf3fs_api_shared.so");
+
+    let context = OperationContext::new()
+        .with_executor(Executor::with(TokioExecutor::default()));
+
+    Ok(Operator::new(builder)?.with_context(context))
+}
+```
+
+Register the scheme with `register_hf3fs_service(OperatorRegistry::get())` when
+using `Operator::from_uri` or `Operator::via_iter`.
+
+See the [`opendal-core` composition example](https://crates.io/crates/opendal-core)
+for attaching layers such as `RetryLayer`.
+
+## Configuration
+
+| Option | Required | Default | Description |
+| --- | --- | --- | --- |
+| `root` | Yes | - | Existing absolute directory on a mounted DeepSeek 3FS (Fire-Flyer File System) instance |
+| `library_path` | No | `libhf3fs_api_shared.so` | USRBIO shared library path |
+| `queue_depth` | No | `32` | Maximum in-flight requests per read or write ring |
+| `block_size` | No | `1 MiB` | Maximum bytes per request; shared memory is approximately `3 * queue_depth * block_size` |
 
 ## Memory and concurrency
 
@@ -70,15 +117,34 @@ allocated until process exit. Rebuild the operator after a driver failure.
 A stalled client can also keep its driver and in-flight resources alive;
 operation timeouts do not release native buffers.
 
-## Testing on 3FS
+## Testing
 
-Set `OPENDAL_HF3FS_ROOT` to an existing, writable test directory on a real 3FS
-mount. Optionally set `OPENDAL_HF3FS_LIBRARY_PATH`. From `rust/`, run:
+Run unit tests and doc tests:
 
 ```shell
-cargo test -p opendal-service-hf3fs --test real_service -- --ignored
-OPENDAL_TEST=hf3fs OPENDAL_DISABLE_RANDOM_ROOT=true cargo test --test behavior --features tests,services-hf3fs
+cargo test
 ```
 
-The focused tests create and remove their own subdirectories. Use a dedicated
-test root for the behavior suite. Neither test command needs a mock service.
+Run the focused real-service tests on a 3FS mount:
+
+```shell
+OPENDAL_HF3FS_ROOT=/path/to/3fs/testdir \
+OPENDAL_HF3FS_LIBRARY_PATH=/path/to/libhf3fs_api_shared.so \
+cargo test --test real_service -- --ignored
+```
+
+The focused tests create and remove their own subdirectories. See
+[`.github/services/hf3fs/README.md`](.github/services/hf3fs/README.md) for the
+single-node CI fixture and local deployment instructions.
+
+The `bench_read` example compares 1 MiB streaming reads at concurrency 1 and 16
+against `Fs` on the same file and mount:
+
+```shell
+OPENDAL_HF3FS_ROOT=/path/to/3fs/testdir \
+cargo run --release --example bench_read
+```
+
+## License
+
+Licensed under the Apache License, Version 2.0. See [LICENSE](https://github.com/opendal-contrib/opendal-service-hf3fs/blob/main/LICENSE) and [NOTICE](https://github.com/opendal-contrib/opendal-service-hf3fs/blob/main/NOTICE).
