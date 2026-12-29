@@ -117,6 +117,9 @@ if [[ "${CACHE_HIT:-false}" != true ]]; then
   done
   find "$STAGE_DIR/lib" -maxdepth 1 -type f -name '*.so*' -exec strip --strip-unneeded {} +
 
+  # Leave the source tree before removing it so subsequent subprocesses do not
+  # inherit a deleted working directory.
+  cd "$RUNNER_TEMP"
   # Drop the build tree before validating runtime resolution.
   rm -rf "$SRC_DIR" "$RUNNER_TEMP/libfuse"
   du -sh "$STAGE_DIR"
