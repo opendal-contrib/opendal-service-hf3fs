@@ -20,6 +20,7 @@
 use std::time::Duration;
 
 use futures::TryStreamExt;
+use futures::stream;
 use opendal_core::{Entry, ErrorKind, Executor, Operator};
 use opendal_executor_tokio::TokioExecutor;
 use opendal_service_hf3fs::Hf3fs;
@@ -108,6 +109,50 @@ async fn read_write_ranges_and_metadata() {
         ErrorKind::NotFound
     );
     assert_eq!(buffer.to_vec(), data);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a real 3FS mount and USRBIO library"]
+async fn ordinary_and_batched_delete_on_mount() {
+    let (dir, op) = fixture(4096);
+    let root = dir.path();
+    std::fs::write(root.join("sentinel"), b"keep").unwrap();
+    let mut paths = vec!["single", "tree/a", "tree/sub/b"];
+    paths.extend(["iter/a", "iter/b", "stream/a", "stream/b", "deleter/a"]);
+    for path in &paths {
+        op.write(path, "remove").await.unwrap();
+    }
+
+    for path in ["/", "."] {
+        assert_eq!(
+            op.delete(path).await.unwrap_err().kind(),
+            ErrorKind::Unsupported
+        );
+        assert_eq!(
+            op.delete_with(path)
+                .recursive(true)
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Unsupported
+        );
+    }
+
+    op.delete("single").await.unwrap();
+    op.delete_iter(["iter/a", "iter/b"]).await.unwrap();
+    op.delete_stream(stream::iter(["stream/a", "stream/b"]))
+        .await
+        .unwrap();
+    let mut deleter = op.deleter().await.unwrap();
+    deleter.delete("deleter/a").await.unwrap();
+    deleter.close().await.unwrap();
+    op.delete_with("tree").recursive(true).await.unwrap();
+
+    for path in paths {
+        assert_eq!(op.stat(path).await.unwrap_err().kind(), ErrorKind::NotFound);
+    }
+    assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"keep");
+    assert!(root.is_dir());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
