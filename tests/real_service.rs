@@ -112,6 +112,68 @@ async fn read_write_ranges_and_metadata() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a real 3FS mount and USRBIO library"]
+async fn delete_iter_and_close_on_mount() {
+    let (dir, op) = fixture(4096);
+    let root = dir.path();
+    std::fs::write(root.join("sentinel"), b"keep").unwrap();
+
+    let dir_name = "delete_stream";
+    let expected: Vec<_> = (0..100).collect();
+    op.create_dir(&format!("{dir_name}/")).await.unwrap();
+    for path in expected.iter() {
+        op.write(&format!("{dir_name}/{path}"), "delete_stream")
+            .await
+            .unwrap();
+    }
+    let tree = ["tree/file", "tree/sub/file"];
+    for path in tree {
+        op.write(path, "remove").await.unwrap();
+    }
+
+    assert_eq!(
+        op.delete("/").await.unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        op.delete_with("/")
+            .recursive(true)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"keep");
+
+    let mut deleter = op.deleter().await.unwrap();
+    deleter
+        .delete_iter(expected.iter().map(|v| format!("{dir_name}/{v}")))
+        .await
+        .unwrap();
+    deleter.close().await.unwrap();
+
+    for path in expected.iter() {
+        let path = format!("{dir_name}/{path}");
+        let result = op.stat(&path).await;
+        assert!(
+            matches!(&result, Err(err) if err.kind() == ErrorKind::NotFound),
+            "{path} should be removed, got {result:?}"
+        );
+    }
+
+    op.delete_with("tree").recursive(true).await.unwrap();
+    for path in tree {
+        let result = op.stat(path).await;
+        assert!(
+            matches!(&result, Err(err) if err.kind() == ErrorKind::NotFound),
+            "{path} should be removed, got {result:?}"
+        );
+    }
+    assert!(root.is_dir());
+    assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"keep");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a real 3FS mount and USRBIO library"]
 async fn list_options_on_mount() {
     let (dir, op) = fixture(4096);
     std::fs::create_dir_all(dir.path().join("tree/nested")).unwrap();

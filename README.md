@@ -31,6 +31,13 @@ Use the client library distributed with your 3FS deployment.
 - `delete` (including recursive delete)
 - `rename`
 
+Deleting the configured root is unsupported and returns
+`ErrorKind::Unsupported` for both ordinary and recursive calls, including paths
+such as `""`, `"."`, or repeated slashes that normalize to `/`. Delete named
+children instead. Published `opendal-service-hf3fs 0.60.0` delegated root
+deletion to `fs`: recursive deletion cleared all entries under the configured
+root while preserving the root directory, and ordinary deletion was a no-op.
+
 Writes create parent directories and replace existing files. Conditional
 writes with `if_not_exists` are unsupported.
 Closing a writer waits for writes and synchronizes the file. Writes are not

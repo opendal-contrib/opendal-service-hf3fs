@@ -158,11 +158,30 @@ impl std::fmt::Debug for Hf3fsBackend {
     }
 }
 
+struct Hf3fsDeleter(oio::Deleter);
+
+impl oio::Delete for Hf3fsDeleter {
+    async fn delete(&mut self, path: &str, args: OpDelete) -> Result<()> {
+        // Mirrors the root-delete guard added upstream in apache/opendal#10426.
+        if path == "/" {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "deleting the configured root is unsupported",
+            ));
+        }
+        self.0.delete(path, args).await
+    }
+
+    async fn close(&mut self) -> Result<()> {
+        self.0.close().await
+    }
+}
+
 impl Service for Hf3fsBackend {
     type Reader = oio::PositionReader<Hf3fsReader>;
     type Writer = Hf3fsWriter;
     type Lister = oio::Lister;
-    type Deleter = oio::Deleter;
+    type Deleter = Hf3fsDeleter;
     type Copier = ();
     type Composer = ();
 
@@ -233,7 +252,7 @@ impl Service for Hf3fsBackend {
     }
 
     fn delete(&self, ctx: &OperationContext) -> Result<Self::Deleter> {
-        self.metadata.delete(ctx)
+        self.metadata.delete(ctx).map(Hf3fsDeleter)
     }
 
     fn copy(&self, _: &OperationContext, _: &str, _: &str, _: OpCopy) -> Result<Self::Copier> {
@@ -268,6 +287,26 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
+
+    fn test_operator(root: &Path) -> Operator {
+        let api = Api::noop();
+        let (read, _read_rx, _) = IoDriver::for_test(api.clone(), 2, 4096, true);
+        let (write, _write_rx, _) = IoDriver::for_test(api.clone(), 2, 4096, false);
+        let metadata = opendal_service_fs::Fs::default()
+            .root(root.to_str().unwrap())
+            .build()
+            .unwrap();
+        let backend = Hf3fsBackend {
+            core: Arc::new(Hf3fsCore {
+                root: root.to_path_buf(),
+                api,
+                read,
+                write,
+            }),
+            metadata: Arc::new(metadata),
+        };
+        Operator::from_parts(OperationContext::new(), Arc::new(backend))
+    }
 
     #[test]
     fn builder_rejects_invalid_config_values() {
@@ -352,28 +391,10 @@ mod tests {
     #[tokio::test]
     async fn conditional_write_is_rejected_when_a_layer_overrides_capability() {
         let dir = tempfile::tempdir().unwrap();
-        let api = Api::noop();
-        let (read, _read_rx, _) = IoDriver::for_test(api.clone(), 2, 4096, true);
-        let (write, _write_rx, _) = IoDriver::for_test(api.clone(), 2, 4096, false);
-        let metadata = opendal_service_fs::Fs::default()
-            .root(dir.path().to_str().unwrap())
-            .build()
-            .unwrap();
-        let backend = Hf3fsBackend {
-            core: Arc::new(Hf3fsCore {
-                root: dir.path().to_path_buf(),
-                api,
-                read,
-                write,
-            }),
-            metadata: Arc::new(metadata),
-        };
-        let op = Operator::from_parts(OperationContext::new(), Arc::new(backend)).layer(
-            layers::CapabilityOverrideLayer::new(|cap| {
-                cap.with_write_with_if_not_exists(true)
-                    .with_write_with_if_none_match(true)
-            }),
-        );
+        let op = test_operator(dir.path()).layer(layers::CapabilityOverrideLayer::new(|cap| {
+            cap.with_write_with_if_not_exists(true)
+                .with_write_with_if_none_match(true)
+        }));
 
         for request in [
             op.writer_with("file").if_not_exists(true),
@@ -385,6 +406,56 @@ mod tests {
             assert_eq!(err.kind(), ErrorKind::Unsupported);
         }
         assert!(!dir.path().join("file").exists());
+    }
+
+    #[tokio::test]
+    async fn delete_rejects_configured_root_and_normalized_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("sentinel"), b"keep").unwrap();
+        let op = test_operator(root);
+
+        for alias in ["", "/", ".", "./", "//"] {
+            let err = op.delete(alias).await.unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::Unsupported, "delete {alias:?}");
+            let err = op.delete_with(alias).recursive(true).await.unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::Unsupported,
+                "recursive delete {alias:?}"
+            );
+        }
+
+        assert!(root.is_dir());
+        assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"keep");
+    }
+
+    #[tokio::test]
+    async fn recursive_delete_preserves_sibling_prefixes_and_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("sentinel"), b"keep").unwrap();
+        let op = test_operator(root);
+
+        for target in ["d", "d/"] {
+            std::fs::create_dir_all(root.join("d/sub")).unwrap();
+            std::fs::write(root.join("d/a"), b"remove").unwrap();
+            std::fs::write(root.join("d/sub/b"), b"remove").unwrap();
+            let sibling = root.join("dd/a");
+            std::fs::create_dir_all(sibling.parent().unwrap()).unwrap();
+            std::fs::write(&sibling, b"keep").unwrap();
+
+            op.delete_with(target).recursive(true).await.unwrap();
+
+            assert!(!root.join("d").exists(), "d survived {target:?}");
+            assert_eq!(
+                std::fs::read(&sibling).unwrap(),
+                b"keep",
+                "dd/a lost after {target:?}"
+            );
+            assert!(root.is_dir());
+            assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"keep");
+        }
     }
 
     #[test]
