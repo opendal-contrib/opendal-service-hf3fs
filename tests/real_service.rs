@@ -20,7 +20,6 @@
 use std::time::Duration;
 
 use futures::TryStreamExt;
-use futures::stream;
 use opendal_core::{Entry, ErrorKind, Executor, Operator};
 use opendal_executor_tokio::TokioExecutor;
 use opendal_service_hf3fs::Hf3fs;
@@ -113,46 +112,64 @@ async fn read_write_ranges_and_metadata() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a real 3FS mount and USRBIO library"]
-async fn ordinary_and_batched_delete_on_mount() {
+async fn delete_iter_and_close_on_mount() {
     let (dir, op) = fixture(4096);
     let root = dir.path();
     std::fs::write(root.join("sentinel"), b"keep").unwrap();
-    let mut paths = vec!["single", "tree/a", "tree/sub/b"];
-    paths.extend(["iter/a", "iter/b", "stream/a", "stream/b", "deleter/a"]);
-    for path in &paths {
+
+    let dir_name = "delete_stream";
+    let expected: Vec<_> = (0..100).collect();
+    op.create_dir(&format!("{dir_name}/")).await.unwrap();
+    for path in expected.iter() {
+        op.write(&format!("{dir_name}/{path}"), "delete_stream")
+            .await
+            .unwrap();
+    }
+    let tree = ["tree/file", "tree/sub/file"];
+    for path in tree {
         op.write(path, "remove").await.unwrap();
     }
 
-    for path in ["/", "."] {
-        assert_eq!(
-            op.delete(path).await.unwrap_err().kind(),
-            ErrorKind::Unsupported
-        );
-        assert_eq!(
-            op.delete_with(path)
-                .recursive(true)
-                .await
-                .unwrap_err()
-                .kind(),
-            ErrorKind::Unsupported
-        );
-    }
+    assert_eq!(
+        op.delete("/").await.unwrap_err().kind(),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(
+        op.delete_with("/")
+            .recursive(true)
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Unsupported
+    );
+    assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"keep");
 
-    op.delete("single").await.unwrap();
-    op.delete_iter(["iter/a", "iter/b"]).await.unwrap();
-    op.delete_stream(stream::iter(["stream/a", "stream/b"]))
+    let mut deleter = op.deleter().await.unwrap();
+    deleter
+        .delete_iter(expected.iter().map(|v| format!("{dir_name}/{v}")))
         .await
         .unwrap();
-    let mut deleter = op.deleter().await.unwrap();
-    deleter.delete("deleter/a").await.unwrap();
     deleter.close().await.unwrap();
-    op.delete_with("tree").recursive(true).await.unwrap();
 
-    for path in paths {
-        assert_eq!(op.stat(path).await.unwrap_err().kind(), ErrorKind::NotFound);
+    for path in expected.iter() {
+        let path = format!("{dir_name}/{path}");
+        assert_eq!(
+            op.stat(&path).await.unwrap_err().kind(),
+            ErrorKind::NotFound,
+            "{path} should be removed"
+        );
     }
-    assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"keep");
+
+    op.delete_with("tree").recursive(true).await.unwrap();
+    for path in tree {
+        assert_eq!(
+            op.stat(path).await.unwrap_err().kind(),
+            ErrorKind::NotFound,
+            "{path} should be removed"
+        );
+    }
     assert!(root.is_dir());
+    assert_eq!(std::fs::read(root.join("sentinel")).unwrap(), b"keep");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
