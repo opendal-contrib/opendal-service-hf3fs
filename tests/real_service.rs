@@ -153,19 +153,19 @@ async fn delete_iter_and_close_on_mount() {
 
     for path in expected.iter() {
         let path = format!("{dir_name}/{path}");
-        assert_eq!(
-            op.stat(&path).await.unwrap_err().kind(),
-            ErrorKind::NotFound,
-            "{path} should be removed"
+        let result = op.stat(&path).await;
+        assert!(
+            matches!(&result, Err(err) if err.kind() == ErrorKind::NotFound),
+            "{path} should be removed, got {result:?}"
         );
     }
 
     op.delete_with("tree").recursive(true).await.unwrap();
     for path in tree {
-        assert_eq!(
-            op.stat(path).await.unwrap_err().kind(),
-            ErrorKind::NotFound,
-            "{path} should be removed"
+        let result = op.stat(path).await;
+        assert!(
+            matches!(&result, Err(err) if err.kind() == ErrorKind::NotFound),
+            "{path} should be removed, got {result:?}"
         );
     }
     assert!(root.is_dir());
