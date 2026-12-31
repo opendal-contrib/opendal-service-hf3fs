@@ -17,12 +17,13 @@ name = "opendal-service-hf3fs"
 version = "0.60.0"
 edition = "2024"
 rust-version = "1.95"
-description = "Community-supported DeepSeek 3FS (Fire-Flyer File System) USRBIO service implementation for Apache OpenDAL"
+description = "Community-maintained DeepSeek 3FS (Fire-Flyer File System) USRBIO service implementation for Apache OpenDAL"
+documentation = "https://docs.rs/opendal-service-hf3fs"
 license = "Apache-2.0"
 homepage = "https://github.com/opendal-contrib/opendal-service-hf3fs"
 repository = "https://github.com/opendal-contrib/opendal-service-hf3fs"
 readme = "README.md"
-keywords = ["opendal", "hf3fs", "3fs", "storage"]
+keywords = ["opendal", "hf3fs", "3fs", "storage", "usrbio"]
 categories = ["filesystem"]
 exclude = ["/.github/"]
 
