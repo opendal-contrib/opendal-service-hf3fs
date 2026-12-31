@@ -1,13 +1,25 @@
 # opendal-service-hf3fs
 
 [![CI](https://github.com/opendal-contrib/opendal-service-hf3fs/actions/workflows/ci.yml/badge.svg)](https://github.com/opendal-contrib/opendal-service-hf3fs/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/opendal-service-hf3fs.svg)](https://crates.io/crates/opendal-service-hf3fs)
+[![docs.rs](https://docs.rs/opendal-service-hf3fs/badge.svg)](https://docs.rs/opendal-service-hf3fs)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/opendal-contrib/opendal-service-hf3fs/blob/main/LICENSE)
 
 `opendal-service-hf3fs` provides access to DeepSeek's 3FS (Fire-Flyer File System)
 through the USRBIO shared-memory interface for applications built with
-[Apache OpenDAL™](https://opendal.apache.org/).
+[Apache OpenDAL™](https://opendal.apache.org/). It is independently developed and
+released, and community-maintained outside the Apache Software Foundation (ASF),
+derived from the hf3fs service in Apache OpenDAL.
 
-> **Note:** This project is maintained by the Apache OpenDAL™ PMC as a community-supported out-of-tree service under `opendal-contrib`. It is developed and released independently outside the Apache Software Foundation (ASF) release process. Apache OpenDAL, OpenDAL, and Apache are trademarks of the Apache Software Foundation.
+The Apache OpenDAL PMC does not maintain, audit, endorse, provide user support, or handle security/CVE reports for this project.
+
+Apache OpenDAL, OpenDAL, and Apache are trademarks of the Apache Software Foundation.
+
+## Compatibility
+
+| `opendal-service-hf3fs` | `opendal-core` | `opendal-service-fs` | Minimum Rust |
+| --- | --- | --- | --- |
+| 0.60.0 | 0.60.0 | 0.60.0 | 1.95 |
 
 `Hf3fs` accesses 3FS by reading and writing through the 3FS USRBIO
 shared-memory interface while using the mounted filesystem for metadata
@@ -47,13 +59,13 @@ Tokio runtime. The operation context supplies the executor for concurrent writes
 
 ## Use with `opendal-core`
 
-Add `opendal-core`, `opendal-executor-tokio`, and `opendal-service-hf3fs`:
+Add the released crates:
 
 ```toml
 [dependencies]
 opendal-core = "0.60"
 opendal-executor-tokio = "0.60"
-opendal-service-hf3fs = { git = "https://github.com/opendal-contrib/opendal-service-hf3fs" }
+opendal-service-hf3fs = "0.60"
 ```
 
 Pass a configured `Hf3fs` builder to `Operator::new` and attach an executor:
@@ -75,10 +87,24 @@ fn build_operator() -> Result<Operator> {
 }
 ```
 
-Register the scheme with `register_hf3fs_service(OperatorRegistry::get())` when
-using `Operator::from_uri` or `Operator::via_iter`.
+Register the `hf3fs` scheme on the process-wide `OperatorRegistry` before using
+`Operator::from_uri` or `Operator::via_iter`:
 
-See the [`opendal-core` composition example](https://crates.io/crates/opendal-core)
+```rust,no_run
+use opendal_core::{Operator, OperatorRegistry, Result};
+use opendal_service_hf3fs::register_hf3fs_service;
+
+fn build_operator_from_uri() -> Result<Operator> {
+    register_hf3fs_service(OperatorRegistry::get());
+    Operator::from_uri("hf3fs:///mnt/3fs/data")
+}
+```
+
+`Operator::new` does not require registration. URIs must use `hf3fs:///path`
+rather than a host. Scheme options such as `root`, `library_path`, `queue_depth`,
+and `block_size` can be passed as query parameters or key-value pairs.
+
+See the [`opendal-core` 0.60 API documentation](https://docs.rs/opendal-core/0.60.0/opendal_core/)
 for attaching layers such as `RetryLayer`.
 
 ## Configuration
@@ -134,7 +160,7 @@ cargo test
 
 The real-service tests and `bench_read` example run against an existing 3FS
 FUSE mount and the matching USRBIO client library. Sample values for the two
-environment variables are in [`.env.example`](.env.example):
+environment variables are in [`.env.example`](https://github.com/opendal-contrib/opendal-service-hf3fs/blob/main/.env.example):
 
 - `OPENDAL_HF3FS_ROOT`: an existing absolute dedicated test directory on the
   mounted 3FS instance. It is not the mount point or the library; the service
@@ -157,13 +183,19 @@ cargo run --release --example bench_read
 
 The focused tests create and remove their own subdirectories. The hosted
 single-node fixture job sets the same variables and runs both commands. See
-[`.github/services/hf3fs/README.md`](.github/services/hf3fs/README.md) for the
+[`.github/services/hf3fs/README.md`](https://github.com/opendal-contrib/opendal-service-hf3fs/blob/main/.github/services/hf3fs/README.md) for the
 CI fixture and local deployment instructions.
 
 The `bench_read` example compares 1 MiB streaming reads at concurrency 1 and 16
 against `Fs` on the same file and mount. It warms each path and reports four
 measured passes. Results depend on client configuration, caching, and cluster
 load.
+
+## Documentation
+
+- [Rust API documentation](https://docs.rs/opendal-service-hf3fs)
+- [Crate on crates.io](https://crates.io/crates/opendal-service-hf3fs)
+- [`opendal-core` 0.60 API documentation](https://docs.rs/opendal-core/0.60.0/opendal_core/)
 
 ## License
 
