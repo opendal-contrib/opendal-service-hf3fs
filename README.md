@@ -132,25 +132,38 @@ Run unit tests and doc tests:
 cargo test
 ```
 
-Run the focused real-service tests on a 3FS mount:
+The real-service tests and `bench_read` example run against an existing 3FS
+FUSE mount and the matching USRBIO client library. Sample values for the two
+environment variables are in [`.env.example`](.env.example):
+
+- `OPENDAL_HF3FS_ROOT`: an existing absolute dedicated test directory on the
+  mounted 3FS instance. It is not the mount point or the library; the service
+  discovers the mount point from this directory. The tests and example create
+  and remove unique temporary subdirectories under it.
+- `OPENDAL_HF3FS_LIBRARY_PATH`: optional path to the matching
+  `libhf3fs_api_shared.so`. Omit it when the dynamic loader already finds the
+  library.
+
+Export the variables, then run the focused real-service tests and the read
+benchmark from the repository root:
 
 ```shell
-OPENDAL_HF3FS_ROOT=/path/to/3fs/testdir \
-OPENDAL_HF3FS_LIBRARY_PATH=/path/to/libhf3fs_api_shared.so \
+export OPENDAL_HF3FS_ROOT=/path/to/3fs/testdir
+# Optional when the library is on the dynamic loader search path.
+export OPENDAL_HF3FS_LIBRARY_PATH=/path/to/libhf3fs_api_shared.so
 cargo test --test real_service -- --ignored
-```
-
-The focused tests create and remove their own subdirectories. See
-[`.github/services/hf3fs/README.md`](.github/services/hf3fs/README.md) for the
-single-node CI fixture and local deployment instructions.
-
-The `bench_read` example compares 1 MiB streaming reads at concurrency 1 and 16
-against `Fs` on the same file and mount:
-
-```shell
-OPENDAL_HF3FS_ROOT=/path/to/3fs/testdir \
 cargo run --release --example bench_read
 ```
+
+The focused tests create and remove their own subdirectories. The hosted
+single-node fixture job sets the same variables and runs both commands. See
+[`.github/services/hf3fs/README.md`](.github/services/hf3fs/README.md) for the
+CI fixture and local deployment instructions.
+
+The `bench_read` example compares 1 MiB streaming reads at concurrency 1 and 16
+against `Fs` on the same file and mount. It warms each path and reports four
+measured passes. Results depend on client configuration, caching, and cluster
+load.
 
 ## License
 

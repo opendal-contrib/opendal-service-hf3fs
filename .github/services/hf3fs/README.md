@@ -8,10 +8,10 @@ dedicated disk.
 CI caches a stripped runtime staging directory (the five 3FS executables,
 `libhf3fs_api_shared.so`, staged runtime shared libraries including libfuse
 3.16.2, and the `tests/fuse/` launcher and configs), runs the focused USRBIO
-tests, and stops the cluster and removes the RXE device afterward. Build-only
-apt packages and the libfuse/3FS builds run only on a cache miss, and
-FoundationDB downloads are verified against pinned SHA-256 digests before
-installation. 3FS builds its own bundled RocksDB.
+tests and the `bench_read` example, and stops the cluster and removes the RXE
+device afterward. Build-only apt packages and the libfuse/3FS builds run only
+on a cache miss, and FoundationDB downloads are verified against pinned
+SHA-256 digests before installation. 3FS builds its own bundled RocksDB.
 
 ## Runner plan beyond Ubuntu 22.04
 
@@ -31,19 +31,29 @@ in May 2027. Before that cutoff:
 ## Running locally on an existing 3FS deployment
 
 To test an existing Linux deployment, use a real 3FS FUSE mount and the matching
-USRBIO client library.
+USRBIO client library. The sample settings live in the repository's
+[`.env.example`](../../../.env.example). Export them in your shell before
+running the commands from the repository root:
 
-Create a dedicated test directory on the mount. Set `OPENDAL_HF3FS_ROOT` to its
-absolute path and `OPENDAL_HF3FS_LIBRARY_PATH` to `libhf3fs_api_shared.so`.
-
-From the repository root, run:
+- `OPENDAL_HF3FS_ROOT` is an existing absolute test directory on the mounted 3FS
+  instance. It is not the mount point or the library; the service discovers the
+  mount point from this directory. The tests and `bench_read` create and remove
+  unique temporary subdirectories under it, so use a dedicated directory.
+- `OPENDAL_HF3FS_LIBRARY_PATH` is the path to the compatible
+  `libhf3fs_api_shared.so` from the same deployment. It is optional; when
+  omitted, the dynamic loader searches its default path.
 
 ```shell
+export OPENDAL_HF3FS_ROOT=/path/to/3fs/testdir
+# Optional when the library is on the dynamic loader search path.
+export OPENDAL_HF3FS_LIBRARY_PATH=/path/to/libhf3fs_api_shared.so
 cargo test --test real_service -- --ignored
 cargo run --release --example bench_read
 ```
 
-The `bench_read` example compares 1 MiB streaming reads at concurrency 1 and 16
-against `Fs` on the same file and mount. It warms each path and reports four
-measured passes. Results depend on client configuration, caching, and cluster
-load.
+The hosted single-node job sets the same two variables to the fixture's test
+directory and staged library, then runs the same `real_service` test and
+`bench_read` example. The `bench_read` example compares 1 MiB streaming reads
+at concurrency 1 and 16 against `Fs` on the same file and mount. It warms each
+path and reports four measured passes. Results depend on client configuration,
+caching, and cluster load.

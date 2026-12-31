@@ -80,7 +80,7 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
 
-      - name: Prepare, start 3FS and run real-service tests
+      - name: Prepare, start 3FS and run real-service checks
         uses: ./.github/services/hf3fs/single_node
 
       - name: Stop 3FS

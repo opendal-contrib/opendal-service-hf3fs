@@ -68,3 +68,7 @@ runs:
       shell: bash
       working-directory: .
       run: cargo test --test real_service -- --ignored
+    - name: Run bench_read example
+      shell: bash
+      working-directory: .
+      run: cargo run --release --example bench_read

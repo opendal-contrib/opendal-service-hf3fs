@@ -36,7 +36,8 @@ fn main() {
 #[cfg(target_os = "linux")]
 #[tokio::main]
 async fn main() -> Result<()> {
-    let root = std::env::var("OPENDAL_HF3FS_ROOT").expect("set OPENDAL_HF3FS_ROOT");
+    let root = std::env::var("OPENDAL_HF3FS_ROOT")
+        .expect("set OPENDAL_HF3FS_ROOT to an existing directory on a 3FS mount");
     let directory = tempfile::tempdir_in(root).expect("create benchmark directory");
     let root = directory.path().to_str().unwrap();
     let mut builder = Hf3fs::default().root(root);
@@ -50,16 +51,26 @@ async fn main() -> Result<()> {
     let fs = Operator::new(opendal_service_fs::Fs::default().root(root))?;
     let fs_ctx = fs.context().with_executor(executor);
     let fs = fs.with_context(fs_ctx);
-    fs.write("data", vec![0x5a; 64 * 1024 * 1024]).await?;
+    const DATA_SIZE: usize = 64 * 1024 * 1024;
+    fs.write("data", vec![0x5a; DATA_SIZE]).await?;
 
     for concurrent in [1, 16] {
         for (name, operator) in [("fs", &fs), ("hf3fs", &hf3fs)] {
             // Warm the same file before measuring four complete streaming reads.
-            read(operator, concurrent).await?;
+            assert_eq!(
+                read(operator, concurrent).await?,
+                DATA_SIZE,
+                "{name} warm read at concurrency={concurrent} returned the wrong size"
+            );
             let start = Instant::now();
             let mut bytes = 0;
             for _ in 0..4 {
-                bytes += read(operator, concurrent).await?;
+                let size = read(operator, concurrent).await?;
+                assert_eq!(
+                    size, DATA_SIZE,
+                    "{name} read at concurrency={concurrent} returned the wrong size"
+                );
+                bytes += size;
             }
             println!(
                 "{name} concurrency={concurrent}: {:.1} MiB/s",
