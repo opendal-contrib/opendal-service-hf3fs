@@ -100,12 +100,18 @@ fn build_operator_from_uri() -> Result<Operator> {
 }
 ```
 
-`Operator::new` does not require registration. URIs must use `hf3fs:///path`
-rather than a host. Scheme options such as `root`, `library_path`, `queue_depth`,
-and `block_size` can be passed as query parameters or key-value pairs.
+`Operator::new` does not require registration. Use `hf3fs:///path` rather than
+a host; `hf3fs://localhost/path` is also accepted, and an explicit `root` option
+takes precedence over the host. Scheme options such as `root`, `library_path`,
+`queue_depth`, and `block_size` can be passed as query parameters or key-value
+pairs. Attach an executor with `Operator::with_context` as above when using
+concurrent writes.
 
-See the [`opendal-core` 0.60 API documentation](https://docs.rs/opendal-core/0.60.0/opendal_core/)
-for attaching layers such as `RetryLayer`.
+Layers are provided by separate crates. For example, `RetryLayer` is published
+in [`opendal-layer-retry`](https://crates.io/crates/opendal-layer-retry) and is
+attached with `Operator::layer`; see the
+[`opendal-core` 0.60 API documentation](https://docs.rs/opendal-core/0.60.0/opendal_core/)
+for layer composition.
 
 ## Configuration
 
